@@ -33,7 +33,12 @@ if configure.hostname is not None :
 else :
     from openlcb.canbus.seriallink import SerialLink
     interface = SerialLink()
-    interface.connect(configure.devicename)
+    try :
+        interface.connect(configure.devicename)
+    except Exception as e:
+        logger.warning("Failed to open serial port "+configure.devicename+", cannot continue")
+        import sys
+        sys.exit(10)
     
 if trace >= 20 :
     logger.debug("RM, SM are message level receive and send; RL, SL are link (frame) interface; RR, SR are raw socket interface")
@@ -115,4 +120,37 @@ def result(arg1, arg2=None, arg3=None, result=True) :
 
 # start the process
 thread.start()
+
+# if there's no targetnodeid, try to get one with an AME
+if configure.targetnodeid is None :
+    logger.warning("No target node ID specified, will acquire")
+    configure.targetnodeid = "02.01.57.20.00.26"
+    
+    # check for AMD frame from expected node (might be more than one AMD frame)
+    try :
+        while True: 
+            reply1 = frameQueue.get(True, 1.0)
+            if (reply1.header & 0xFF_FFF_000) != 0x10_701_000 :
+                logger.debug ("     Skipping - frame was not AMD frame in first part: "+str(reply1))
+                continue
+        
+            # check it carries a node ID
+            if len(reply1.data) < 6 :
+                logger.debug ("      Skipping - first AMD frame did not carry node ID: "+str(reply1))
+                continue
+        
+            # take first one we get 
+            configure.targetnodeid = str(NodeID(reply1.data))
+            logger.warning("  Found target node ID "+configure.targetnodeid)
+            break  
+    except Empty:
+        logger.warning("Did not retrieve a target node ID")
+        
+    # purge any additional traffic
+    while True :
+        try :
+            received = frameQueue.get(True, 0.3) # timeout if no entries
+        except Empty:
+             break
+
 
